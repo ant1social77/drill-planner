@@ -93,7 +93,9 @@ td.notes b{font-style:normal}
 .duelayer{position:absolute;top:0;left:100%;width:96px;height:100%;pointer-events:none}
 .dl-h,.dl-r{position:absolute;left:8px;display:flex;align-items:center;font-size:11px;white-space:nowrap}
 .dl-h{font-weight:bold;color:#445}
-@media screen and (max-width:1330px){.view#v-a1 .page,.view#v-a2 .page{margin-left:max(10px,calc(50% - 560px - 52px))}}
+@media screen and (max-width:1330px){.view#v-a1 .page,.view#v-a2 .page{margin-left:max(10px,calc(50% - 560px - 52px))}
+  /* narrower window: shrink the paper so the Next-due chips on the right stay visible */
+  .view#v-a1 .page:not(.nodue),.view#v-a2 .page:not(.nodue){width:calc(100vw - 150px);min-width:640px;margin-left:10px}}
 span.chip{display:inline-block;padding:1px 6px;border-radius:10px;font-weight:bold;font-size:10.5px}
 .chip.bad{background:#fde3df;color:var(--bad)} .chip.warn{background:#fff1cc;color:#8a5d00}
 .chip.ok{background:#e1f2e7;color:var(--ok)} .chip.mut{background:#eef0f2;color:var(--muted)}
@@ -102,7 +104,7 @@ span.chip{display:inline-block;padding:1px 6px;border-radius:10px;font-weight:bo
 
 /* ---------- cell editor ---------- */
 #editor{position:absolute;z-index:80;background:#fff;border:1px solid #9fb0bd;border-radius:8px;
-  box-shadow:0 8px 24px rgba(0,0,0,.25);padding:10px;width:310px;display:none;font-size:13px}
+  box-shadow:0 8px 24px rgba(0,0,0,.25);padding:10px;width:310px;max-width:calc(100vw - 16px);display:none;font-size:13px}
 #editor .hd{font-weight:bold;margin-bottom:2px}
 #editor .sb{color:var(--muted);font-size:11.5px;margin-bottom:8px}
 #editor input[type=text]{width:100%;padding:6px 8px;font-size:15px;border:1px solid #aab7c2;border-radius:5px}
@@ -440,7 +442,7 @@ for(const [ax,A] of [[1,A1],[2,A2]]) A.pages.forEach((pg,pi)=>pg.forEach(b=>{
   s.rows.forEach(r=>{ if(r.sub) return; k++; r.sec=s; r.annex=ax; r.k=k; r.page=pi+1; ROW[r.id]=r; });
 }));
 const strip=h=>{const d=document.createElement('div');d.innerHTML=h;return d.textContent.replace(/\s+/g,' ').trim();};
-const label=r=>(r.s||strip(r.t)).replace(/\s*[-–]\s*Refer\b.*$/,'').replace(/\s+Refer\s.*$/,'');
+const label=r=>(r.s||strip(r.t)).replace(/\s*[-–]\s*Refer\b.*$/,'').replace(/\s+Refer\s.*$/,'').replace(/[.,\s]+$/,'');
 const refOf=r=>{ if(r.annex===2){const m=/^g(\d)([senb])(\d+)$/.exec(r.id); const p={s:'',n:'N',e:'E',b:'B'}[m[2]]; return `A2·G${m[1]}-${p}${m[3]}`;} return `A1·${r.sec.ref}-${r.no.replace('.','')}`; };
 
 /* =====================================================================
@@ -464,6 +466,15 @@ function load(){
   S=blank();
   try{ const seed=JSON.parse(document.getElementById('initial-data').textContent); applyImport(seed,true); }catch(e){}
   save();
+}
+/* a backup / synced copy must have the right shape, otherwise it is refused */
+const isObj=o=>o!==null&&typeof o==='object'&&!Array.isArray(o);
+function validData(d){
+  if(!isObj(d)||d.app!=='drill-planner') return false;
+  for(const k of ['cells','rowNA','times','settings']) if(d[k]!==undefined&&!isObj(d[k])) return false;
+  if(d.cells&&Object.entries(d.cells).some(([k,v])=>typeof v!=='string'||k.split('|').length!==3)) return false;
+  if(d.times&&Object.values(d.times).some(v=>typeof v!=='string')) return false;
+  return true;
 }
 function applyImport(d,first){
   if(!d||d.app!=='drill-planner') throw new Error('bad file');
@@ -557,7 +568,12 @@ function dueCell(r){
   if(!S.settings.showDue) return '';
   if(r.f==='As required') return `<span class="chip mut">as req.</span>`;
   if(!applicable(r,viewYear)) return `<span class="chip mut">n/a</span>`;
-  if(r.sec.rot){ const p=rotPick(r.sec); return p&&p.id===r.id?'<span class="chip next">◀ next</span>':''; }
+  if(r.sec.rot){ const p=rotPick(r.sec); if(!p||p.id!==r.id) return '';
+    /* Fire / Oil: one drill a month for the whole section → due = last drill of the section + interval */
+    let last=null; r.sec.rows.forEach(x=>{ if(x.sub||!applicable(x,viewYear)) return; const l=lastDone(x.id); if(l&&(!last||l>last)) last=l; });
+    if(!last) return '<span class="chip next">◀ next · no record</span>';
+    const d=addIv(last,interval(r)), diff=(d-today())/864e5;
+    return `<span class="chip next">◀ next</span> <span class="chip ${diff<0?'bad':diff<=31?'warn':'ok'}">${fmt(d)}</span>`; }
   const d=nextDue(r); if(!d) return '';
   if(d==='never') return `<span class="chip bad">no record</span>`;
   const t=today(), diff=(d-t)/864e5;
@@ -621,8 +637,7 @@ function openEditor(td){
    <label><input type="checkbox" id="edRow" ${isNA?'checked':''}> Строка N/A — не применимо к судну (с ${y} г. и далее)</label>
    <div class="row" style="justify-content:flex-end"><button class="btn small ghost" data-a="x">Закрыть</button></div>`;
   const rc=td.getBoundingClientRect(); ED.style.display='block';
-  let left=rc.left+window.scrollX-110; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-285));
-  ED.style.left=left+'px'; ED.style.top=(rc.bottom+window.scrollY+6)+'px';
+  edLeft(rc,110); ED.style.top=(rc.bottom+window.scrollY+6)+'px';
   edCtx.sel=parseCell(v).days.slice(); edCtx.multi=edCtx.sel.length>1; drawCal();
   document.getElementById('edRow').onchange=e=>{ S.rowNA[`${id}|${y}`]=e.target.checked; save(); closeEditor(); rerender(); };
 }
@@ -644,7 +659,8 @@ function edAct(a){
   closeEditor();
 }
 function normCell(v){ const p=parseCell(v); if(p.na) return 'N/A'; if(p.np) return 'Not Possible'; if(p.days.length) return [...new Set(p.days)].sort((a,b)=>a-b).map(pad).join('/'); return v; }
-function closeEditor(){ ED.style.display='none'; if(edCtx&&edCtx.td) edCtx.td.classList.remove('sel'); edCtx=null; }
+function closeEditor(){ ED.style.display='none'; if(edCtx&&edCtx.td) edCtx.td.classList.remove('sel'); edCtx=null;
+  if(syncPending){ syncPending=false; setTimeout(rerender,0); } }
 /* ---------- mini calendar (pick one or several days of the month) ---------- */
 const RUM=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 function selVal(){ return edCtx.sel.length?[...new Set(edCtx.sel)].sort((a,b)=>a-b).map(pad).join('/'):''; }
@@ -678,17 +694,20 @@ function drawCal(){
       `<button type="button" class="mx-c np${edCtx.np.has(id)?' on':''}" data-npx="${id}">${esc((n=>n.length>26?n.slice(0,25)+'…':n)(itemName({id,rot:ROW[id].sec.rot}).replace(/\s*\(training\)$/,'')))}</button>`).join('')}</div></div>`; }
   el.innerHTML=h;
 }
-ED.addEventListener('click',e=>{ const c=e.target.closest('[data-npx]'); if(c&&edCtx&&edCtx.np){ const id=c.dataset.npx; edCtx.np.has(id)?edCtx.np.delete(id):edCtx.np.add(id); drawCal(); e.stopPropagation(); } });
+ED.addEventListener('click',e=>{ const c=e.target.closest('[data-npx]'); if(c&&edCtx&&edCtx.np){ const id=c.dataset.npx; edCtx.np.has(id)?edCtx.np.delete(id):edCtx.np.add(id); edCtx.dirty=true; drawCal(); e.stopPropagation(); } });
 ED.addEventListener('click',e=>{ const c=e.target.closest('[data-mx]'); if(c&&edCtx&&edCtx.mx){ const [d,id]=c.dataset.mx.split('|'); const st=edCtx.mx[d]=edCtx.mx[d]||new Set();
   st.has(id)?st.delete(id):st.add(id); edCtx.dirty=true; drawCal(); e.stopPropagation(); } });
 /* month switch in the calendar (monthly list) — lets you close a drill with a past date */
 const NAVBACK=24;
+const cloneMx=mx=>{ const o={}; for(const d in mx) o[d]=new Set(mx[d]); return o; };
+/* state of one month in the group calendar; `base` = what is already written in the Annex for that month */
 function grpState(ids,y,m){ const mx={}; ids.forEach(id=>parseCell(S.cells[ck(id,y,m)]).days.forEach(d=>{(mx[d]=mx[d]||new Set()).add(id);}));
-  return {mx,sel:Object.keys(mx).map(Number).sort((a,b)=>a-b),dirty:false}; }
+  const sel=Object.keys(mx).map(Number).sort((a,b)=>a-b);
+  return {mx,sel,dirty:false,base:{sel:sel.slice(),mx:cloneMx(mx)}}; }
 function grpGo(kk){ if(!edCtx||!edCtx.nav) return; const k0=edCtx.y0*12+edCtx.m0; kk=Math.max(k0-NAVBACK,Math.min(k0,kk));
-  edCtx.months[`${edCtx.y}|${edCtx.m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty};
+  edCtx.months[`${edCtx.y}|${edCtx.m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty,base:edCtx.base};
   const y=Math.floor(kk/12), m=kk%12, st=edCtx.months[`${y}|${m}`]||grpState(edCtx.ids,y,m);
-  Object.assign(edCtx,{y,m,sel:st.sel,mx:st.mx,dirty:!!st.dirty}); drawCal(); }
+  Object.assign(edCtx,{y,m,sel:st.sel,mx:st.mx,dirty:!!st.dirty,base:st.base}); drawCal(); }
 ED.addEventListener('click',e=>{ const b=e.target.closest('[data-nav]'); if(b&&edCtx&&edCtx.nav){ grpGo(edCtx.y*12+edCtx.m+(+b.dataset.nav)); e.stopPropagation(); } });
 ED.addEventListener('click',e=>{ if(!edCtx||!edCtx.nav) return; const t=e.target.closest('[data-mp],[data-py],[data-mo]'); if(!t) return; e.stopPropagation();
   if(t.dataset.mp){ edCtx.mp=true; edCtx.py=edCtx.y; drawCal(); }
@@ -699,10 +718,16 @@ ED.addEventListener('click',e=>{ if(!edCtx||!edCtx.nav) return; const t=e.target
 ED.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(b&&edCtx){ const d=+b.dataset.day; const i=edCtx.sel.indexOf(d); edCtx.dirty=true;
   if(i>=0) edCtx.sel.splice(i,1);
   else if(edCtx.multi){ if(edCtx.mx&&!edCtx.mx[d]) edCtx.mx[d]=new Set(edCtx.sel.length?[edCtx.ids[0]]:edCtx.ids); edCtx.sel.push(d); }
-  else { if(edCtx.months){ const cur=`${edCtx.y}|${edCtx.m}`, orig=`${edCtx.y0}|${edCtx.m0}`;
-      if(cur!==orig&&!edCtx.months[orig]) edCtx.months[orig]=grpState(edCtx.ids,edCtx.y0,edCtx.m0);
-      for(const key in edCtx.months) if(key!==cur&&(key===orig||edCtx.months[key].dirty)) edCtx.months[key]={sel:[],mx:{},dirty:true}; }
-    edCtx.sel=[d]; if(edCtx.mx) edCtx.mx={[d]:new Set(edCtx.ids)}; }
+  else { const cur=`${edCtx.y}|${edCtx.m}`, orig=`${edCtx.y0}|${edCtx.m0}`, past=!!edCtx.months&&cur!==orig;
+    if(edCtx.months){
+      if(past&&!edCtx.months[orig]) edCtx.months[orig]=grpState(edCtx.ids,edCtx.y0,edCtx.m0);
+      for(const key in edCtx.months){ if(key===cur) continue; const st=edCtx.months[key];
+        if(key===orig) edCtx.months[key]={sel:[],mx:{},dirty:true,base:st.base};          /* the list-month date is the one being moved */
+        else if(st.dirty) edCtx.months[key]={sel:st.base.sel.slice(),mx:cloneMx(st.base.mx),dirty:true,base:st.base}; } }  /* earlier pick in another past month → undone */
+    if(past){ /* past month: keep what is already recorded there, only add the new day */
+      const b=edCtx.base||{sel:[],mx:{}}; edCtx.sel=[...new Set([...b.sel,d])].sort((p,q)=>p-q); edCtx.mx=cloneMx(b.mx);
+      const s=edCtx.mx[d]=edCtx.mx[d]||new Set(); edCtx.ids.forEach(id=>s.add(id)); }
+    else { edCtx.sel=[d]; if(edCtx.mx) edCtx.mx={[d]:new Set(edCtx.ids)}; } }
   drawCal(); e.stopPropagation(); } });
 ED.addEventListener('click',e=>{ const b=e.target.closest('[data-multi]'); if(b&&edCtx){ edCtx.multi=!edCtx.multi; drawCal(); e.stopPropagation(); } });
 /* ---------- time-range picker (start – end) ---------- */
@@ -733,7 +758,7 @@ function openTimeEditor(td,day,anchor){
   const S_=document.getElementById('tpS'), E_=document.getElementById('tpE');
   [[S_,'st'],[E_,'en']].forEach(([inp,k])=>{
     inp.addEventListener('focus',()=>{ edCtx.which=k; syncWheels(); markActive(); inp.select(); });
-    inp.addEventListener('input',()=>{ const t=typedTime(inp.value); inp.classList.toggle('bad',!!inp.value&&!t&&inp.value.replace(/\D/g,'').length>=3);
+    inp.addEventListener('input',()=>{ const t=typedTime(inp.value); inp.classList.toggle('bad',!!inp.value&&!t&&inp.value.replace(/\D/g,'').length>=4);
       if(t){ edCtx[k]=t; syncWheels(); hint(); if(inp.value.replace(/\D/g,'').length===4){ inp.value=c2(t); if(k==='st'){ E_.focus(); E_.select(); } } } });
     inp.addEventListener('blur',()=>{ const t=typedTime(inp.value); if(t){ edCtx[k]=t; inp.value=c2(t); inp.classList.remove('bad'); } hint(); });
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ inp.blur(); timeSave(); } if(e.key==='Escape') closeEditor();
@@ -768,9 +793,11 @@ function timeSave(){ const c=edCtx; if(!c||!c.time) return;
   save(); closeEditor(); rerender(); toast(v?'Время: '+v:'Время удалено'); }
 ED.addEventListener('click',e=>{ if(!edCtx||!edCtx.time) return; const b=e.target.closest('button[data-ta]'); if(!b) return;
   const a=b.dataset.ta; if(a==='save') timeSave(); else if(a==='clr'){ edCtx.st=edCtx.en=null; timeSave(); } else closeEditor(); });
+/* keep the whole editor on screen (its real width, not a guess) */
+function edLeft(rc,shift){ const w=ED.offsetWidth||310; let left=rc.left+window.scrollX-shift;
+  left=Math.max(window.scrollX+8,Math.min(left,window.scrollX+document.documentElement.clientWidth-w-8)); ED.style.left=left+'px'; }
 function placeEd(td){ const rc=td.getBoundingClientRect(); ED.style.display='block';
-  let left=rc.left+window.scrollX-150; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-300));
-  ED.style.left=left+'px'; ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px'; }
+  edLeft(rc,150); ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px'; }
 ED.addEventListener('click',e=>{const a=e.target.dataset.a; if(a) edAct(a); const g=e.target.dataset.ga; if(g) gAct(g);});
 /* one date for a whole combined group (drill + trainings) */
 function openGroupEditor(td){
@@ -781,30 +808,39 @@ function openGroupEditor(td){
   ED.innerHTML=`<div class="hd">${esc(itemName({id:ids[0]}))}${ids.length>1?` + ${ids.length-1}`:''}</div>
    <div class="sb">${MON[m]} ${y} · запишется в Annex${ids.length>1?' для строк этого номера':''}. Нажми другой день — дата заменится</div>
    <div id="cal"></div>
-   <div class="row"><button class="btn small ok" data-ga="save">Сохранить</button><button class="btn small oo" data-ga="np">Not Possible${ids.length>1?"…":""}</button><button class="btn small oo" data-ga="na">N/A</button><button class="btn small" data-ga="clr">Очистить</button><button class="btn small ghost" data-ga="x">Закрыть</button></div>`;
+   <div class="row"><button class="btn small ok" data-ga="save">Сохранить</button><button class="btn small oo" data-ga="np">Not Possible${ids.length>1?"…":""}</button><button class="btn small oo" data-ga="na">N/A</button><button class="btn small oo" data-ga="clr">Очистить</button><button class="btn small ghost" data-ga="x">Закрыть</button></div>`;
   const rc=td.getBoundingClientRect(); ED.style.display='block';
-  let left=rc.left+window.scrollX-110; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-285));
-  ED.style.left=left+'px'; ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px';
+  edLeft(rc,110); ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px';
   edCtx.mx=mx; edCtx.sel=Object.keys(mx).map(Number).sort((a,b)=>a-b);
-  Object.assign(edCtx,{nav:true,y0:y,m0:m,months:{},dirty:false,multi:edCtx.sel.length>1,mp:false,py:y});
+  Object.assign(edCtx,{nav:true,y0:y,m0:m,months:{},dirty:false,multi:edCtx.sel.length>1,mp:false,py:y,base:{sel:edCtx.sel.slice(),mx:cloneMx(mx)}});
   edCtx.np=new Set(ids.filter(id=>/^Not Possible$/.test(S.cells[ck(id,y,m)]||''))); edCtx.showNP=ids.length>1&&edCtx.np.size>0; drawCal();
 }
 function applyGroupMonth(ids,y,m,sel,mx,np){
   sel=sel.slice().sort((p,q)=>p-q);
   ids.forEach(id=>{ const k=ck(id,y,m), old=parseCell(S.cells[k]).days;
     if(ids.length>1&&np.has(id)){ S.cells[k]='Not Possible'; return; }
-    if(ids.length>1&&!np.has(id)&&S.cells[k]==='Not Possible'&&!sel.length){ delete S.cells[k]; return; }
-    const ds=sel.length===1||ids.length===1?sel:sel.filter(d=>mx[d]&&mx[d].has(id));
+    const ds=ids.length===1?sel:sel.filter(d=>mx[d]&&mx[d].has(id));   /* each item gets only the days it was ticked for */
     if(ds.length){ S.cells[k]=ds.map(pad).join('/'); moveTimes(id,y,m,old,ds); }
+    else if(ids.length>1&&S.cells[k]==='Not Possible') delete S.cells[k];   /* NP switched off */
     else if(!/^(N\/A|Not Possible)$/.test(S.cells[k]||'')) delete S.cells[k]; });
 }
 function gAct(a){
   if(!edCtx||!edCtx.group) return; const {ids,m,y}=edCtx; const past=[];
-  if(a==='save'){ edCtx.months[`${y}|${m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty};
-    for(const key in edCtx.months){ const [yy,mm]=key.split('|').map(Number), st=edCtx.months[key], orig=yy===edCtx.y0&&mm===edCtx.m0;
-      if(!orig&&!st.dirty) continue;                 /* months only looked at are left untouched */
+  if(a==='save'){ edCtx.months[`${y}|${m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty,base:edCtx.base};
+    const y0=edCtx.y0, m0=edCtx.m0, oldOrig={}; ids.forEach(id=>oldOrig[id]=parseCell(S.cells[ck(id,y0,m0)]).days);
+    for(const key in edCtx.months){ const [yy,mm]=key.split('|').map(Number), st=edCtx.months[key], orig=yy===y0&&mm===m0;
+      if(!st.dirty) continue;                         /* nothing changed in this month → Annex untouched */
       applyGroupMonth(ids,yy,mm,st.sel,st.mx,orig?edCtx.np:new Set());
-      if(!orig) past.push(`${RUM[mm]} ${yy}`); } }
+      if(!orig) past.push(`${RUM[mm]} ${yy}`); }
+    /* a date moved from the list month to a past month takes its time with it */
+    ids.forEach(id=>{ const now=parseCell(S.cells[ck(id,y0,m0)]).days, gone=oldOrig[id].filter(d=>!now.includes(d)); if(gone.length!==1) return;
+      const added=[]; for(const key in edCtx.months){ const [yy,mm]=key.split('|').map(Number), st=edCtx.months[key]; if((yy===y0&&mm===m0)||!st.dirty) continue;
+        const had=d=>st.base&&st.base.mx[d]&&st.base.mx[d].has(id);
+        st.sel.forEach(d=>{ if(st.mx[d]&&st.mx[d].has(id)&&!had(d)) added.push([yy,mm,d]); }); }
+      if(added.length!==1) return; const [yy,mm,d]=added[0], k0=`${id}|${y0}|${m0}`;
+      const t=S.times[`${k0}|${gone[0]}`]||(!now.length?S.times[k0]:''); if(!t) return;
+      delete S.times[`${k0}|${gone[0]}`]; if(!now.length) delete S.times[k0];
+      const nk=`${id}|${yy}|${mm}|${d}`; if(!S.times[nk]) S.times[nk]=t; }); }
   if(a==='clr') ids.forEach(id=>delete S.cells[ck(id,y,m)]);
   if(a==='np'&&ids.length>1){ edCtx.showNP=!edCtx.showNP; drawCal(); return; }
   if(a==='np'||a==='na') ids.forEach(id=>{ S.cells[ck(id,y,m)]=a==='np'?'Not Possible':'N/A'; });
@@ -826,7 +862,6 @@ const SESS_OF={as1:'AS',as2:'AS',as3:'AS',as4:'AS',t1:'AS',t2:'AS',t3:'AS',t6:'A
   t7:'MED',t8:'MED',e7:'MED',e10:'MED',
   t9:'ENG',t10:'ENG',t13:'ENG',e1:'ENG',e2:'ENG',e3:'ENG',e4:'ENG',e5:'ENG',e6:'ENG',e9:'ENG',e11:'ENG',
   s1:'SEC',s2:'SEC',s3:'SEC',p1:'PREP',p2:'PREP',pc1:'PREP'};
-const KORD={FIRE:1,AS:2,MED:3,ENG:4,OIL:5,SEC:6,PREP:7};
 function evalRow(r,F,L){
   const iv=interval(r); if(!iv) return null;
   const last=lastDone(r.id,F), due=last?addIv(last,iv):null;
@@ -861,11 +896,18 @@ function generate(y,m){
   /* overdue (due date before the 1st of this month and not done this month) → separate sheet */
   const odDrills=items.filter(i=>i.over).sort((a,b)=>ordIn(a)-ordIn(b));
   items.splice(0,items.length,...items.filter(i=>!i.over));
+  const groups=groupItems(items,F,st), odGroups=groupItems(odDrills,F,st);   /* OVERDUE sheet grouped the same way */
+  const tr=[];
+  for(const s of Object.values(SECS)){ if(s.annex!==2) continue;
+    for(const r of s.rows){ if(r.sub||!applicable(r,y)) continue; const e=evalMonth(r,F,L,y,m); if(e) tr.push(e); } }
+  tr.sort((a,b)=>ordIn(a)-ordIn(b));
+  return {groups,trainings:tr.filter(t=>!t.over),odDrills,odGroups,odTr:tr.filter(t=>t.over)};
+}
+function groupItems(items,F,st){
   const eff=i=>i.over?addDays(F,-1):i.due;
-  const engHas=items.some(i=>!i.rot&&SESS_OF[i.id]==='ENG');
   const keyOf=i=>i.rot==='fire'?'FIRE':i.rot==='oil'?'OIL|'+i.id:(SESS_OF[i.id]||'ONE|'+i.id);   /* oil spill & 'as required' drills: always their own line */
   const by={}; items.forEach(i=>(by[keyOf(i)]=by[keyOf(i)]||[]).push(i));
-  let groups=[];
+  const groups=[];
   for(const k in by){ let cur=null;
     for(const it of by[k].sort((a,b)=>eff(a)-eff(b))){
       if(!cur||((eff(it)-cur.dl)/864e5>(+st.split||14)&&!it.rot)){ cur={key:k,dl:eff(it),items:[]}; groups.push(cur); }
@@ -873,11 +915,7 @@ function generate(y,m){
   /* Annex 1 order: drills first (as they appear in the Annex), combined trainings right under them */
   groups.forEach(g=>g.items.sort((a,b)=>(isTrg(a)-isTrg(b))||ordIn(a)-ordIn(b)));
   groups.sort((a,b)=>ordIn(a.items[0])-ordIn(b.items[0]));
-  const tr=[];
-  for(const s of Object.values(SECS)){ if(s.annex!==2) continue;
-    for(const r of s.rows){ if(r.sub||!applicable(r,y)) continue; const e=evalMonth(r,F,L,y,m); if(e) tr.push(e); } }
-  tr.sort((a,b)=>ordIn(a)-ordIn(b));
-  return {groups,trainings:tr.filter(t=>!t.over),odDrills,odTr:tr.filter(t=>t.over)};
+  return groups;
 }
 const ORD=Object.keys(ROW); const ordIn=i=>ORD.indexOf(i.id);
 const isTrg=i=>!i.rot&&ROW[i.id].sec.id==='TR'&&!/drill/i.test(label(ROW[i.id]));
@@ -897,16 +935,18 @@ const GRP={ALL:'All','DECK OFF':'Deck Off.',DECK:'Deck',ENGINE:'Engine',OFFICERS
 function sheetHTML(ym,plain){
   const [y,m]=ym.split('-').map(Number); const P=generate(y,m-1); const st=S.settings;
   const tk=id=>`${id}|${y}|${m-1}`;
-  const dcell=id=>plain?`<td class="c dt">${cellDate(id,y,m-1)}</td>`:`<td class="c dt pd" data-id="${id}" data-m="${m-1}" data-y="${y}" title="Нажми, чтобы вписать дату — она запишется в Annex">${cellDate(id,y,m-1)}</td>`;
   /* occurrences = every day entered for this line/group in this month (a drill can be done twice) */
   const days=ids=>[...new Set(ids.flatMap(id=>parseCell(S.cells[ck(id,y,m-1)]).days))].sort((a,b)=>a-b);
   const short=id=>{ const n=itemName({id,rot:ROW[id].sec.rot}).replace(/\s*\(training\)$/,'').replace(/^Oil spill.*?— /,'Oil spill: '); return n.length>24?n.slice(0,23)+'…':n; };
   const tOf=(ids,d,first)=>ids.map(id=>S.times[`${id}|${y}|${m-1}|${d}`]).find(Boolean)||(d===first?ids.map(id=>S.times[tk(id)]).find(Boolean):'')||'';
-  const gcell=(ids,rs)=>{ const ds=days(ids); let txt;
-    if(!ds.length) txt=[...new Set(ids.map(id=>cellDate(id,y,m-1)).filter(Boolean))].join('<br>');
-    else txt=ds.map(d=>{ const who=ids.filter(id=>parseCell(S.cells[ck(id,y,m-1)]).days.includes(d));
-      const part=ids.length>1&&who.length<ids.length;
-      return `<div class="oc">${pad(d)}-${MON[m-1]}-${String(y).slice(2)}</div>`; }).join('');
+  /* Date cell: every date; under a date — which items were done that day (if not all of them); NP / N/A of single items */
+  const gcell=(ids,rs)=>{ const ds=days(ids), multi=ids.length>1, pc=id=>parseCell(S.cells[ck(id,y,m-1)]); let txt;
+    const who=l=>`<small>${l.map(id=>esc(short(id))).join(', ')}</small>`;
+    if(!multi) txt=ds.length?ds.map(d=>`<div class="oc">${pad(d)}-${MON[m-1]}-${String(y).slice(2)}</div>`).join(''):cellDate(ids[0],y,m-1);
+    else { txt=ds.map(d=>{ const w=ids.filter(id=>pc(id).days.includes(d));
+        return `<div class="oc">${pad(d)}-${MON[m-1]}-${String(y).slice(2)}${w.length<ids.length?who(w):''}</div>`; }).join('');
+      for(const [f,t] of [['np','Not Possible'],['na','N/A']]){ const l=ids.filter(id=>pc(id)[f]);
+        if(l.length) txt+=`<div class="oc">${t}${l.length<ids.length?who(l):''}</div>`; } }
     return plain?`<td class="c dt"${rs>1?` rowspan="${rs}"`:''}>${txt}</td>`:`<td class="c dt pg"${rs>1?` rowspan="${rs}"`:''} data-ids="${ids.join(',')}" data-m="${m-1}" data-y="${y}" title="Нажми, чтобы выбрать дату (можно 2 дня, если проводили дважды)">${txt}</td>`; };
   const tcell=(ids,rs)=>{ const ds=days(ids), list=ds.length?ds:[0];
     const txt=list.map(d=>{ const who=d?ids.filter(id=>parseCell(S.cells[ck(id,y,m-1)]).days.includes(d)):ids;
@@ -914,31 +954,31 @@ function sheetHTML(ym,plain){
       return `<div class="oc tl" data-day="${d}">${esc(v)||'&nbsp;'}</div>`; }).join('');
     return `<td class="c dt${plain?'':' tc'}"${rs>1?` rowspan="${rs}"`:''} data-ids="${ids.join(',')}" data-y="${y}" data-m="${m-1}" title="Нажми, чтобы выбрать время начала и окончания">${txt}</td>`; };
   const dt=d=>d?fmt(d):'—';
-  const last=i=>i.over?`<b class="od" title="срок уже прошёл">${dt(i.last)}</b>`:dt(i.last);
   const fq=i=>{const iv=interval(ROW[i.id]); return iv?(iv.d?iv.d+'D':iv.m+'M'):(ROW[i.id].f==='As required'?'As req.':ROW[i.id].f||'');};
   const page=(od,groups,trs)=>{
-    const dueTd=i=>od?`<td class="c"><b class="od">${i.due?fmt(i.due):'—'}</b></td>`:'';
+    /* Due on both sheets; on the main sheet red only if the date has already passed (today) */
+    const dueTd=i=>{ const late=od||(i.due&&i.due<today()&&!(S.cells[ck(i.id,y,m-1)]||'').trim()); return `<td class="c">${late?`<b class="od">${dt(i.due)}</b>`:dt(i.due)}</td>`; };
     let h=`<div class="sh${od?' sh-od':''}"><div class="shh"><div><div class="sht">${od?`OVERDUE — as of 01-${MON[m-1]}-${String(y).slice(2)}`:`DRILLS &amp; TRAININGS — ${MON[m-1].toUpperCase()} ${y}`}</div>
       <div class="shs">${st.vessel?esc(st.vessel):''}${od?(st.vessel?' · ':'')+'срок прошёл до начала месяца — провести как можно раньше':''}</div></div><div class="shs" style="text-align:right">Annex 1 ${A1.rev} · Annex 2 ${A2.rev}</div></div>`;
     if(!od||groups.length){
-      h+=`<table class="st"><colgroup><col style="width:4%"><col><col style="width:7%"><col style="width:9%">${od?'<col style="width:9%">':''}<col style="width:13%"><col style="width:13%"></colgroup>
-      <thead><tr><th>№</th><th>Drill</th><th>Freq.</th><th>Last</th>${od?'<th>Due</th>':''}<th>Date</th><th>Time</th></tr></thead><tbody>`;
+      h+=`<table class="st"><colgroup><col style="width:4%"><col><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:13%"><col style="width:13%"></colgroup>
+      <thead><tr><th>№</th><th>Drill</th><th>Freq.</th><th>Last</th><th>Due</th><th>Date</th><th>Time</th></tr></thead><tbody>`;
       groups.forEach((g,gi)=>{ const n=g.items.length;
         g.items.forEach((i,ii)=>{ h+=`<tr class="${ii===0?'gs':''}">`+(ii===0?`<td rowspan="${n}" class="c">${gi+1}</td>`:'')+
           `<td class="${ii?'sub':'main'}">${ii?'+ ':''}${esc(itemName(i))}</td><td class="c">${fq(i)}</td><td class="c">${dt(i.last)}</td>${dueTd(i)}`+
           (ii===0?gcell(g.items.map(x=>x.id),n)+tcell(g.items.map(x=>x.id),n):'')+'</tr>'; }); });
-      if(!groups.length) h+=`<tr><td colspan="${od?7:6}" class="c">—</td></tr>`;
+      if(!groups.length) h+=`<tr><td colspan="7" class="c">—</td></tr>`;
       h+=`</tbody></table>`; }
     if(!od||trs.length){
-      h+=`<table class="st" style="margin-top:3mm"><colgroup><col style="width:4%"><col><col style="width:8%"><col style="width:7%"><col style="width:9%">${od?'<col style="width:9%">':''}<col style="width:13%"><col style="width:13%"></colgroup>
-      <thead><tr><th>№</th><th>Training</th><th>Group</th><th>Freq.</th><th>Last</th>${od?'<th>Due</th>':''}<th>Date</th><th>Time</th></tr></thead><tbody>`;
+      h+=`<table class="st" style="margin-top:3mm"><colgroup><col style="width:4%"><col><col style="width:8%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:13%"><col style="width:13%"></colgroup>
+      <thead><tr><th>№</th><th>Training</th><th>Group</th><th>Freq.</th><th>Last</th><th>Due</th><th>Date</th><th>Time</th></tr></thead><tbody>`;
       trs.forEach((t,i)=>{ const r=ROW[t.id];
         h+=`<tr><td class="c">${i+1}</td><td>${esc(label(r))}</td><td class="c">${GRP[r.grp||r.sec.grp]||''}</td><td class="c">${fq(t)}</td><td class="c">${dt(t.last)}</td>${dueTd(t)}${gcell([t.id],1)}${tcell([t.id],1)}</tr>`; });
-      if(!trs.length) h+=`<tr><td colspan="${od?8:7}" class="c">—</td></tr>`;
+      if(!trs.length) h+=`<tr><td colspan="8" class="c">—</td></tr>`;
       h+=`</tbody></table>`; }
     return h+'</div>'; };
   let h=page(false,P.groups,P.trainings);
-  if(P.odDrills.length||P.odTr.length) h+=(plain?'<br clear="all" style="page-break-before:always">':'')+page(true,P.odDrills.map(i=>({items:[i]})),P.odTr);
+  if(P.odDrills.length||P.odTr.length) h+=(plain?'<br clear="all" style="page-break-before:always">':'')+page(true,P.odGroups,P.odTr);
   return h;
 }
 function renderPlan(){ const o=document.getElementById('planOut'); o.innerHTML=sheetHTML(curYm()); fitSheet(); }
@@ -996,14 +1036,14 @@ function docxXML(ym){
   const page=(od,groups,trs)=>{
     let h=para(od?`OVERDUE — as of 01-${MON[M]}-${String(y).slice(2)}`:`DRILLS & TRAININGS — ${MON[M].toUpperCase()} ${y}`,{b:1,sz:30,red:od})
       +para([st.vessel||'',`Annex 1 ${A1.rev} · Annex 2 ${A2.rev}`,od?'срок прошёл до начала месяца — провести как можно раньше':''].filter(Boolean).join(' · '),{sz:16,after:120});
-    const ex=od?[['Due',1320]]:[];
+    const ex=[['Due',1320]], late=i=>od||(i.due&&i.due<today()&&!(S.cells[ck(i.id,y,M)]||'').trim()), dueC=i=>tc(dt(i.due),1320,{c:1,red:late(i),b:late(i)});
     if(!od||groups.length){
       const cols=[['№',520],['Drill',0],['Freq.',760],['Last',1320],...ex,['Date',1640],['Time',1640]]; cols[1][1]=CW-cols.reduce((a,c)=>a+c[1],0);
       let rows='';
       groups.forEach((g,gi)=>{ const o=occ(g.items.map(z=>z.id),y,M);
         g.items.forEach((i,ii)=>{ const vm=g.items.length>1?(ii?'c':'r'):null;
           rows+=tr(tc(String(gi+1),520,{c:1,vm})+tc((ii?'+ ':'')+itemName(i),cols[1][1],{b:!ii,ind:ii})+tc(fq(i),760,{c:1})+tc(dt(i.last),1320,{c:1})
-            +(od?tc(dt(i.due),1320,{c:1,red:1,b:1}):'')+tc(o.dates,1640,{c:1,b:1,vm})+tc(o.times,1640,{c:1,b:1,vm})); }); });
+            +dueC(i)+tc(o.dates,1640,{c:1,b:1,vm})+tc(o.times,1640,{c:1,b:1,vm})); }); });
       if(!groups.length) rows+=tr(tc('—',CW,{c:1,span:cols.length}));
       h+=table(cols,rows)+para('',{after:120}); }
     if(!od||trs.length){
@@ -1011,12 +1051,12 @@ function docxXML(ym){
       let rows='';
       trs.forEach((t,i)=>{ const R=ROW[t.id], o=occ([t.id],y,M);
         rows+=tr(tc(String(i+1),520,{c:1})+tc(label(R),cols[1][1])+tc(GRP[R.grp||R.sec.grp]||'',1040,{c:1})+tc(fq(t),760,{c:1})+tc(dt(t.last),1320,{c:1})
-          +(od?tc(dt(t.due),1320,{c:1,red:1,b:1}):'')+tc(o.dates,1640,{c:1,b:1})+tc(o.times,1640,{c:1,b:1})); });
+          +dueC(t)+tc(o.dates,1640,{c:1,b:1})+tc(o.times,1640,{c:1,b:1})); });
       if(!trs.length) rows+=tr(tc('—',CW,{c:1,span:cols.length}));
       h+=table(cols,rows); }
     return h; };
   let body=page(false,P.groups,P.trainings);
-  if(P.odDrills.length||P.odTr.length) body+='<w:p><w:r><w:br w:type="page"/></w:r></w:p>'+page(true,P.odDrills.map(i=>({items:[i]})),P.odTr);
+  if(P.odDrills.length||P.odTr.length) body+='<w:p><w:r><w:br w:type="page"/></w:r></w:p>'+page(true,P.odGroups,P.odTr);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}
 <w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="680" w:right="680" w:bottom="680" w:left="680" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 }
@@ -1094,16 +1134,20 @@ document.getElementById('printBtn').onclick=()=>{ closeEditor(); window.print();
 document.getElementById('expBtn').onclick=()=>{
   const blob=new Blob([JSON.stringify({...S,exported:new Date().toISOString()},null,1)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download=`DrillPlanner_${(S.settings.vessel||'backup').replace(/\W+/g,'_')}_${ymd(today())}.json`; document.body.appendChild(a); a.click(); a.remove();
+  a.download=`DrillPlanner_${(S.settings.vessel||'backup').replace(/[^\p{L}\p{N}]+/gu,'_').replace(/^_+|_+$/g,'')||'backup'}_${ymd(today())}.json`; document.body.appendChild(a); a.click(); a.remove();
   toast('Резервная копия сохранена');
 };
 document.getElementById('impBtn').onclick=()=>document.getElementById('impFile').click();
 document.getElementById('impFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader();
-  rd.onload=()=>{ try{ const d=JSON.parse(rd.result); if(d.app!=='drill-planner') throw 0; if(confirm('Заменить текущие данные данными из файла?')){ applyImport(d,false); norm(); save(); rerender(); toast('Данные загружены'); } }catch(err){ alert('Это не файл резервной копии Drill Planner'); } e.target.value=''; };
+  rd.onload=()=>{ try{ const d=JSON.parse(rd.result); if(!validData(d)) throw 0; if(confirm('Заменить текущие данные данными из файла?')){ applyImport(d,false); norm(); save(); rerender(); toast('Данные загружены'); } }catch(err){ alert('Это не файл резервной копии Drill Planner'); } e.target.value=''; };
   rd.readAsText(f); };
 /* another tab/window with this planner saved → take its data, so nothing gets overwritten */
+/* only NEWER, valid data is taken (a broken / reset tab can't overwrite good data); an open editor is not closed */
+let syncPending=false;
 window.addEventListener('storage',e=>{ if(e.key!==KEY||!e.newValue) return;
-  try{ S=JSON.parse(e.newValue); norm(); closeEditor(); rerender(); toast('Данные обновлены из другой вкладки'); }catch(_){} });
+  try{ const d=JSON.parse(e.newValue); if(!validData(d)||(d.rev||0)<=(S.rev||0)) return;
+    S=d; norm(); if(edCtx){ syncPending=true; toast('Данные обновлены из другой вкладки'); return; }
+    rerender(); toast('Данные обновлены из другой вкладки'); }catch(_){} });
 document.addEventListener('keydown',e=>{ if(ED.style.display!=='block'||!edCtx) return;
   if(e.key==='Escape'){ closeEditor(); e.preventDefault(); }
   else if(e.key==='Enter'&&!edCtx.time&&!/INPUT|SELECT/.test((e.target.tagName||''))){ e.preventDefault(); edCtx.group?gAct('save'):edAct('save'); } });
