@@ -122,6 +122,12 @@ span.chip{display:inline-block;padding:1px 6px;border-radius:10px;font-weight:bo
 .cal-d.td{border:2px solid var(--navy2)}
 .cal-d.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:bold}
 .cal-s{font-size:12px;margin-top:6px;color:#334}
+.cal-nav{display:flex;align-items:center;justify-content:center;gap:6px}
+.cal-ar{border:1px solid #c5ced6;background:#fff;border-radius:5px;width:28px;height:26px;font-size:16px;line-height:1;padding:0;color:var(--navy)}
+.cal-ar:hover:not(:disabled){border-color:var(--accent)}
+.cal-ar:disabled{opacity:.35;cursor:default}
+#calMon{font-weight:bold;color:var(--navy);border:1px solid #c5ced6;border-radius:5px;padding:2px 4px;cursor:pointer}
+.cal-past{background:#fff1cc;color:#8a5d00;font-size:11.5px;border-radius:5px;padding:3px 6px;margin:0 0 6px;text-align:center}
 .tp-se{display:flex;align-items:flex-end;gap:8px;justify-content:center;margin:6px 0 4px}
 .tp-f{display:flex;flex-direction:column;align-items:center;margin:0!important;border:2px solid #c5ced6;border-radius:8px;padding:2px 8px 4px;background:#fff}
 .tp-f.on{border-color:var(--accent);background:#fff8ef}
@@ -628,7 +634,14 @@ function selVal(){ return edCtx.sel.length?[...new Set(edCtx.sel)].sort((a,b)=>a
 function drawCal(){
   const el=document.getElementById('cal'); if(!el||!edCtx) return; const {y,m,sel}=edCtx;
   const first=(new Date(y,m,1).getDay()+6)%7, n=new Date(y,m+1,0).getDate(), t=today();
-  let h=`<div class="cal-h">${RUM[m]} ${y}</div><div class="cal-g">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="cal-w">${d}</span>`).join('')}`;
+  let h=`<div class="cal-h">${RUM[m]} ${y}</div>`;
+  const isOrig=!edCtx.nav||(y===edCtx.y0&&m===edCtx.m0);
+  if(edCtx.nav){ const k0=edCtx.y0*12+edCtx.m0, k=y*12+m; let opts='';
+    for(let i=0;i<=NAVBACK;i++){ const kk=k0-i; opts+=`<option value="${kk}"${kk===k?' selected':''}>${RUM[kk%12]} ${Math.floor(kk/12)}</option>`; }
+    h=`<div class="cal-h cal-nav"><button type="button" class="cal-ar" data-nav="-1" title="Предыдущий месяц"${k<=k0-NAVBACK?' disabled':''}>‹</button><select id="calMon" title="Выбрать месяц — можно закрыть прошлым числом">${opts}</select><button type="button" class="cal-ar" data-nav="1" title="Следующий месяц"${k>=k0?' disabled':''}>›</button></div>`
+      +(isOrig?'':`<div class="cal-past">Прошлым числом — запишется в Annex за <b>${RUM[m]} ${y}</b></div>`); }
+  ED.querySelectorAll('.oo').forEach(b=>b.style.display=isOrig?'':'none');
+  h+=`<div class="cal-g">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="cal-w">${d}</span>`).join('')}`;
   for(let i=0;i<first;i++) h+='<span></span>';
   for(let d=1;d<=n;d++){ const isT=t.getFullYear()===y&&t.getMonth()===m&&t.getDate()===d, wk=(first+d-1)%7>=5;
     h+=`<button type="button" class="cal-d${sel.includes(d)?' on':''}${isT?' td':''}${wk?' we':''}" data-day="${d}">${d}</button>`; }
@@ -636,15 +649,25 @@ function drawCal(){
   if(edCtx.group&&edCtx.ids.length>1&&sel.length>1){ const ss=sel.slice().sort((p,q)=>p-q);
     h+=`<div class="mx"><div class="mx-t">Что проводили в каждый из дней:</div>${ss.map(d=>`<div class="mx-r"><b>${pad(d)}</b>${edCtx.ids.map(id=>
       `<button type="button" class="mx-c${edCtx.mx[d]&&edCtx.mx[d].has(id)?' on':''}" data-mx="${d}|${id}">${esc((n=>n.length>26?n.slice(0,25)+'…':n)(itemName({id,rot:ROW[id].sec.rot}).replace(/\s*\(training\)$/,'').replace(/^Oil spill.*?— /,'')))}</button>`).join('')}</div>`).join('')}</div>`; }
-  if(edCtx.group&&edCtx.ids.length>1&&edCtx.showNP){
+  if(edCtx.group&&edCtx.ids.length>1&&edCtx.showNP&&isOrig){
     h+=`<div class="mx"><div class="mx-t">Не удалось провести (Not Possible):</div><div class="mx-r">${edCtx.ids.map(id=>
       `<button type="button" class="mx-c np${edCtx.np.has(id)?' on':''}" data-npx="${id}">${esc((n=>n.length>26?n.slice(0,25)+'…':n)(itemName({id,rot:ROW[id].sec.rot}).replace(/\s*\(training\)$/,'')))}</button>`).join('')}</div></div>`; }
   el.innerHTML=h;
 }
 ED.addEventListener('click',e=>{ const c=e.target.closest('[data-npx]'); if(c&&edCtx&&edCtx.np){ const id=c.dataset.npx; edCtx.np.has(id)?edCtx.np.delete(id):edCtx.np.add(id); drawCal(); e.stopPropagation(); } });
 ED.addEventListener('click',e=>{ const c=e.target.closest('[data-mx]'); if(c&&edCtx&&edCtx.mx){ const [d,id]=c.dataset.mx.split('|'); const st=edCtx.mx[d]=edCtx.mx[d]||new Set();
-  st.has(id)?st.delete(id):st.add(id); drawCal(); e.stopPropagation(); } });
-ED.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(b&&edCtx){ const d=+b.dataset.day; const i=edCtx.sel.indexOf(d);
+  st.has(id)?st.delete(id):st.add(id); edCtx.dirty=true; drawCal(); e.stopPropagation(); } });
+/* month switch in the calendar (monthly list) — lets you close a drill with a past date */
+const NAVBACK=24;
+function grpState(ids,y,m){ const mx={}; ids.forEach(id=>parseCell(S.cells[ck(id,y,m)]).days.forEach(d=>{(mx[d]=mx[d]||new Set()).add(id);}));
+  return {mx,sel:Object.keys(mx).map(Number).sort((a,b)=>a-b),dirty:false}; }
+function grpGo(kk){ if(!edCtx||!edCtx.nav) return; const k0=edCtx.y0*12+edCtx.m0; kk=Math.max(k0-NAVBACK,Math.min(k0,kk));
+  edCtx.months[`${edCtx.y}|${edCtx.m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty};
+  const y=Math.floor(kk/12), m=kk%12, st=edCtx.months[`${y}|${m}`]||grpState(edCtx.ids,y,m);
+  Object.assign(edCtx,{y,m,sel:st.sel,mx:st.mx,dirty:!!st.dirty}); drawCal(); }
+ED.addEventListener('click',e=>{ const b=e.target.closest('[data-nav]'); if(b&&edCtx&&edCtx.nav){ grpGo(edCtx.y*12+edCtx.m+(+b.dataset.nav)); e.stopPropagation(); } });
+ED.addEventListener('change',e=>{ if(e.target.id==='calMon'&&edCtx&&edCtx.nav) grpGo(+e.target.value); });
+ED.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(b&&edCtx){ const d=+b.dataset.day; const i=edCtx.sel.indexOf(d); edCtx.dirty=true;
   if(i>=0) edCtx.sel.splice(i,1); else { if(edCtx.mx&&!edCtx.mx[d]) edCtx.mx[d]=new Set(edCtx.sel.length?[edCtx.ids[0]]:edCtx.ids); edCtx.sel.push(d); }
   drawCal(); e.stopPropagation(); } });
 /* ---------- time-range picker (start – end) ---------- */
@@ -723,26 +746,34 @@ function openGroupEditor(td){
   ED.innerHTML=`<div class="hd">${esc(itemName({id:ids[0]}))}${ids.length>1?` + ${ids.length-1}`:''}</div>
    <div class="sb">${MON[m]} ${y} · запишется в Annex${ids.length>1?' для строк этого номера':''}. Проводили дважды — отметь оба дня</div>
    <div id="cal"></div>
-   <div class="row"><button class="btn small ok" data-ga="save">Сохранить</button><button class="btn small" data-ga="np">Not Possible${ids.length>1?"…":""}</button><button class="btn small" data-ga="na">N/A</button><button class="btn small" data-ga="clr">Очистить</button><button class="btn small ghost" data-ga="x">Закрыть</button></div>`;
+   <div class="row"><button class="btn small ok" data-ga="save">Сохранить</button><button class="btn small oo" data-ga="np">Not Possible${ids.length>1?"…":""}</button><button class="btn small oo" data-ga="na">N/A</button><button class="btn small" data-ga="clr">Очистить</button><button class="btn small ghost" data-ga="x">Закрыть</button></div>`;
   const rc=td.getBoundingClientRect(); ED.style.display='block';
   let left=rc.left+window.scrollX-110; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-285));
   ED.style.left=left+'px'; ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px';
   edCtx.mx=mx; edCtx.sel=Object.keys(mx).map(Number).sort((a,b)=>a-b);
+  Object.assign(edCtx,{nav:true,y0:y,m0:m,months:{},dirty:false});
   edCtx.np=new Set(ids.filter(id=>/^Not Possible$/.test(S.cells[ck(id,y,m)]||''))); edCtx.showNP=ids.length>1&&edCtx.np.size>0; drawCal();
 }
+function applyGroupMonth(ids,y,m,sel,mx,np){
+  sel=sel.slice().sort((p,q)=>p-q);
+  ids.forEach(id=>{ const k=ck(id,y,m), old=parseCell(S.cells[k]).days;
+    if(ids.length>1&&np.has(id)){ S.cells[k]='Not Possible'; return; }
+    if(ids.length>1&&!np.has(id)&&S.cells[k]==='Not Possible'&&!sel.length){ delete S.cells[k]; return; }
+    const ds=sel.length===1||ids.length===1?sel:sel.filter(d=>mx[d]&&mx[d].has(id));
+    if(ds.length){ S.cells[k]=ds.map(pad).join('/'); moveTimes(id,y,m,old,ds); }
+    else if(!/^(N\/A|Not Possible)$/.test(S.cells[k]||'')) delete S.cells[k]; });
+}
 function gAct(a){
-  if(!edCtx||!edCtx.group) return; const {ids,m,y}=edCtx;
-  if(a==='save'){ const sel=edCtx.sel.slice().sort((p,q)=>p-q), mx=edCtx.mx;
-    ids.forEach(id=>{ const k=ck(id,y,m), old=parseCell(S.cells[k]).days;
-      if(ids.length>1&&edCtx.np.has(id)){ S.cells[k]='Not Possible'; return; }
-      if(ids.length>1&&!edCtx.np.has(id)&&S.cells[k]==='Not Possible'&&!sel.length){ delete S.cells[k]; return; }
-      const ds=sel.length===1||ids.length===1?sel:sel.filter(d=>mx[d]&&mx[d].has(id));
-      if(ds.length){ S.cells[k]=ds.map(pad).join('/'); moveTimes(id,y,m,old,ds); }
-      else if(!/^(N\/A|Not Possible)$/.test(S.cells[k]||'')) delete S.cells[k]; }); }
+  if(!edCtx||!edCtx.group) return; const {ids,m,y}=edCtx; const past=[];
+  if(a==='save'){ edCtx.months[`${y}|${m}`]={sel:edCtx.sel,mx:edCtx.mx,dirty:edCtx.dirty};
+    for(const key in edCtx.months){ const [yy,mm]=key.split('|').map(Number), st=edCtx.months[key], orig=yy===edCtx.y0&&mm===edCtx.m0;
+      if(!orig&&!st.dirty) continue;                 /* months only looked at are left untouched */
+      applyGroupMonth(ids,yy,mm,st.sel,st.mx,orig?edCtx.np:new Set());
+      if(!orig) past.push(`${RUM[mm]} ${yy}`); } }
   if(a==='clr') ids.forEach(id=>delete S.cells[ck(id,y,m)]);
   if(a==='np'&&ids.length>1){ edCtx.showNP=!edCtx.showNP; drawCal(); return; }
   if(a==='np'||a==='na') ids.forEach(id=>{ S.cells[ck(id,y,m)]=a==='np'?'Not Possible':'N/A'; });
-  if(a!=='x'){ save(); rerender(); }
+  if(a!=='x'){ save(); rerender(); if(past.length) toast('Записано в Annex прошлым числом: '+past.join(', ')); }
   closeEditor();
 }
 document.addEventListener('click',e=>{
@@ -756,7 +787,7 @@ document.addEventListener('click',e=>{
    GENERATOR — list of drills & trainings due next month (no dates)
    ===================================================================== */
 const SESS_OF={as1:'AS',as2:'AS',as3:'AS',as4:'AS',t1:'AS',t2:'AS',t3:'AS',t6:'AS',t11:'AS',e12:'AS',
-  t4:'FIRE',t5:'FIRE',e8:'FIRE',
+  t4:'FIRE',t5:'FIRE',e8:'FIRE',e13:'FIRE',   /* Fire drill is its own line; fire-related trainings go under it */
   t7:'MED',t8:'MED',e7:'MED',e10:'MED',
   t9:'ENG',t10:'ENG',t13:'ENG',e1:'ENG',e2:'ENG',e3:'ENG',e4:'ENG',e5:'ENG',e6:'ENG',e9:'ENG',e11:'ENG',
   s1:'SEC',s2:'SEC',s3:'SEC',p1:'PREP',p2:'PREP',pc1:'PREP'};
@@ -804,8 +835,6 @@ function generate(y,m){
     for(const it of by[k].sort((a,b)=>eff(a)-eff(b))){
       if(!cur||((eff(it)-cur.dl)/864e5>(+st.split||14)&&!it.rot)){ cur={key:k,dl:eff(it),items:[]}; groups.push(cur); }
       cur.items.push(it); } }
-  { const f=groups.find(g=>g.key==='FIRE'), a=groups.find(g=>g.key==='AS'&&g.items.some(i=>i.id==='as1'))||groups.find(g=>g.key==='AS');
-    if(f&&a){ f.items.push(...a.items); f.dl=new Date(Math.min(f.dl,a.dl)); groups=groups.filter(g=>g!==a); } }
   /* Annex 1 order: drills first (as they appear in the Annex), combined trainings right under them */
   groups.forEach(g=>g.items.sort((a,b)=>(isTrg(a)-isTrg(b))||ordIn(a)-ordIn(b)));
   groups.sort((a,b)=>ordIn(a.items[0])-ordIn(b.items[0]));
