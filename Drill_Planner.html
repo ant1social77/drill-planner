@@ -126,7 +126,17 @@ span.chip{display:inline-block;padding:1px 6px;border-radius:10px;font-weight:bo
 .cal-ar{border:1px solid #c5ced6;background:#fff;border-radius:5px;width:28px;height:26px;font-size:16px;line-height:1;padding:0;color:var(--navy)}
 .cal-ar:hover:not(:disabled){border-color:var(--accent)}
 .cal-ar:disabled{opacity:.35;cursor:default}
-#calMon{font-weight:bold;color:var(--navy);border:1px solid #c5ced6;border-radius:5px;padding:2px 4px;cursor:pointer}
+.cal-tt{border:1px solid transparent;background:transparent;border-radius:5px;padding:2px 8px;font-weight:bold;color:var(--navy);min-width:140px}
+.cal-tt:hover{border-color:var(--accent);background:#fff8ef}
+.cal-yr{font-weight:bold;color:var(--navy);min-width:140px;text-align:center}
+.cal-mg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:4px 0 2px}
+.cal-mo{border:1px solid #d3dbe2;background:#fff;border-radius:5px;height:34px;font-size:13px;padding:0}
+.cal-mo:hover:not(:disabled){border-color:var(--accent)}
+.cal-mo.td{border:2px solid var(--navy2)}
+.cal-mo.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:bold}
+.cal-mo:disabled{opacity:.35;cursor:default}
+.cal-mul{float:right;border:1px solid #c5ced6;background:#fff;border-radius:10px;font-size:11px;padding:1px 8px;color:#556}
+.cal-mul.on{background:var(--navy2);border-color:var(--navy2);color:#fff}
 .cal-past{background:#fff1cc;color:#8a5d00;font-size:11.5px;border-radius:5px;padding:3px 6px;margin:0 0 6px;text-align:center}
 .tp-se{display:flex;align-items:flex-end;gap:8px;justify-content:center;margin:6px 0 4px}
 .tp-f{display:flex;flex-direction:column;align-items:center;margin:0!important;border:2px solid #c5ced6;border-radius:8px;padding:2px 8px 4px;background:#fff}
@@ -529,13 +539,20 @@ function vbox(ax){const st=S.settings;return `<div class="vbox ${ax===2?'a2':''}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let viewYear=2026;
 
+/* «new location each time»: rows with the same location (e.g. Galley Fire in Apr & Oct) count as ONE place.
+   Pick the place whose last drill is the oldest (never done = first), then the row of that place done longest ago. */
+const locOf=r=>strip(r.t).replace(/\s*(Note:|E\.g\.,).*$/,'').toLowerCase().replace(/[^a-z]+/g,' ').trim();
 function rotPick(sec,before){
   const rows=sec.rows.filter(r=>!r.sub&&applicable(r,(before||today()).getFullYear()));
-  let pick=null,pl;
-  for(const r of rows){ const l=lastDone(r.id,before), lv=l?l.getTime():-Infinity;
-    if(pick===null||lv<pl){pick=r;pl=lv;} }
+  const placeLast={}, tv=r=>{const l=lastDone(r.id,before);return l?l.getTime():-Infinity;};
+  rows.forEach(r=>{ const k=locOf(r), v=tv(r); if(!(k in placeLast)||v>placeLast[k]) placeLast[k]=v; });
+  let pick=null,pp,pl;
+  for(const r of rows){ const p=placeLast[locOf(r)], l=tv(r);
+    if(pick===null||p<pp||(p===pp&&l<pl)){pick=r;pp=p;pl=l;} }
   return pick;
 }
+/* "Engine Room – Major Fire (Generator, boiler…)" → "Engine Room – Major Fire: Generator, boiler…" */
+const fireLoc=id=>strip(ROW[id].t).replace(/\s*Note:.*$/,'').replace(/\s*\(([^)]*)\)/g,': $1').replace(/[\s.,]+$/,'');
 function dueCell(r){
   if(!S.settings.showDue) return '';
   if(r.f==='As required') return `<span class="chip mut">as req.</span>`;
@@ -606,7 +623,7 @@ function openEditor(td){
   const rc=td.getBoundingClientRect(); ED.style.display='block';
   let left=rc.left+window.scrollX-110; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-285));
   ED.style.left=left+'px'; ED.style.top=(rc.bottom+window.scrollY+6)+'px';
-  edCtx.sel=parseCell(v).days.slice(); drawCal();
+  edCtx.sel=parseCell(v).days.slice(); edCtx.multi=edCtx.sel.length>1; drawCal();
   document.getElementById('edRow').onchange=e=>{ S.rowNA[`${id}|${y}`]=e.target.checked; save(); closeEditor(); rerender(); };
 }
 /* when a date is changed (10 → 12), its time moves with it */
@@ -636,16 +653,23 @@ function drawCal(){
   const first=(new Date(y,m,1).getDay()+6)%7, n=new Date(y,m+1,0).getDate(), t=today();
   let h=`<div class="cal-h">${RUM[m]} ${y}</div>`;
   const isOrig=!edCtx.nav||(y===edCtx.y0&&m===edCtx.m0);
-  if(edCtx.nav){ const k0=edCtx.y0*12+edCtx.m0, k=y*12+m; let opts='';
-    for(let i=0;i<=NAVBACK;i++){ const kk=k0-i; opts+=`<option value="${kk}"${kk===k?' selected':''}>${RUM[kk%12]} ${Math.floor(kk/12)}</option>`; }
-    h=`<div class="cal-h cal-nav"><button type="button" class="cal-ar" data-nav="-1" title="Предыдущий месяц"${k<=k0-NAVBACK?' disabled':''}>‹</button><select id="calMon" title="Выбрать месяц — можно закрыть прошлым числом">${opts}</select><button type="button" class="cal-ar" data-nav="1" title="Следующий месяц"${k>=k0?' disabled':''}>›</button></div>`
+  if(edCtx.nav){ const k0=edCtx.y0*12+edCtx.m0, k=y*12+m;
+    if(edCtx.mp){   /* small month sheet: 12 squares, like the day calendar */
+      const py=edCtx.py, kmin=k0-NAVBACK;
+      let g=`<div class="cal-h cal-nav"><button type="button" class="cal-ar" data-py="-1"${py*12<=kmin?' disabled':''}>‹</button><span class="cal-yr">${py}</span><button type="button" class="cal-ar" data-py="1"${py>=edCtx.y0?' disabled':''}>›</button></div><div class="cal-mg">`;
+      for(let mm=0;mm<12;mm++){ const kk=py*12+mm, off=kk>k0||kk<kmin;
+        g+=`<button type="button" class="cal-mo${kk===k?' on':''}${kk===k0?' td':''}" data-mo="${kk}"${off?' disabled':''}>${RUM[mm].slice(0,3)}</button>`; }
+      el.innerHTML=g+`</div><div class="cal-s">Выбери месяц — можно закрыть тревогу прошлым числом</div>`;
+      ED.querySelectorAll('.oo').forEach(b=>b.style.display='none'); return; }
+    h=`<div class="cal-h cal-nav"><button type="button" class="cal-ar" data-nav="-1" title="Предыдущий месяц"${k<=k0-NAVBACK?' disabled':''}>‹</button><button type="button" class="cal-tt" data-mp="1" title="Нажми, чтобы выбрать месяц (закрыть прошлым числом)">${RUM[m]} ${y} ▾</button><button type="button" class="cal-ar" data-nav="1" title="Следующий месяц"${k>=k0?' disabled':''}>›</button></div>`
       +(isOrig?'':`<div class="cal-past">Прошлым числом — запишется в Annex за <b>${RUM[m]} ${y}</b></div>`); }
   ED.querySelectorAll('.oo').forEach(b=>b.style.display=isOrig?'':'none');
   h+=`<div class="cal-g">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>`<span class="cal-w">${d}</span>`).join('')}`;
   for(let i=0;i<first;i++) h+='<span></span>';
   for(let d=1;d<=n;d++){ const isT=t.getFullYear()===y&&t.getMonth()===m&&t.getDate()===d, wk=(first+d-1)%7>=5;
     h+=`<button type="button" class="cal-d${sel.includes(d)?' on':''}${isT?' td':''}${wk?' we':''}" data-day="${d}">${d}</button>`; }
-  h+=`</div><div class="cal-s">${sel.length?'Выбрано: <b>'+selVal()+'</b>'+(sel.length>1?'':' · можно отметить ещё день'):'Выбери день в календаре'}</div>`;
+  h+=`</div><div class="cal-s">${sel.length?'Выбрано: <b>'+selVal()+'</b>':'Выбери день в календаре'}
+    <button type="button" class="cal-mul${edCtx.multi?' on':''}" data-multi="1" title="Включи, если тревогу проводили дважды в этом месяце">${edCtx.multi?'✓ несколько дней':'+ ещё день'}</button></div>`;
   if(edCtx.group&&edCtx.ids.length>1&&sel.length>1){ const ss=sel.slice().sort((p,q)=>p-q);
     h+=`<div class="mx"><div class="mx-t">Что проводили в каждый из дней:</div>${ss.map(d=>`<div class="mx-r"><b>${pad(d)}</b>${edCtx.ids.map(id=>
       `<button type="button" class="mx-c${edCtx.mx[d]&&edCtx.mx[d].has(id)?' on':''}" data-mx="${d}|${id}">${esc((n=>n.length>26?n.slice(0,25)+'…':n)(itemName({id,rot:ROW[id].sec.rot}).replace(/\s*\(training\)$/,'').replace(/^Oil spill.*?— /,'')))}</button>`).join('')}</div>`).join('')}</div>`; }
@@ -666,10 +690,21 @@ function grpGo(kk){ if(!edCtx||!edCtx.nav) return; const k0=edCtx.y0*12+edCtx.m0
   const y=Math.floor(kk/12), m=kk%12, st=edCtx.months[`${y}|${m}`]||grpState(edCtx.ids,y,m);
   Object.assign(edCtx,{y,m,sel:st.sel,mx:st.mx,dirty:!!st.dirty}); drawCal(); }
 ED.addEventListener('click',e=>{ const b=e.target.closest('[data-nav]'); if(b&&edCtx&&edCtx.nav){ grpGo(edCtx.y*12+edCtx.m+(+b.dataset.nav)); e.stopPropagation(); } });
-ED.addEventListener('change',e=>{ if(e.target.id==='calMon'&&edCtx&&edCtx.nav) grpGo(+e.target.value); });
+ED.addEventListener('click',e=>{ if(!edCtx||!edCtx.nav) return; const t=e.target.closest('[data-mp],[data-py],[data-mo]'); if(!t) return; e.stopPropagation();
+  if(t.dataset.mp){ edCtx.mp=true; edCtx.py=edCtx.y; drawCal(); }
+  else if(t.dataset.py){ edCtx.py+=+t.dataset.py; drawCal(); }
+  else { edCtx.mp=false; grpGo(+t.dataset.mo); } });
+/* one click = the date is REPLACED (also across months: Dec 03 → Nov 28 in one go).
+   «+ ещё день» switches to adding a second date (drill conducted twice). */
 ED.addEventListener('click',e=>{ const b=e.target.closest('[data-day]'); if(b&&edCtx){ const d=+b.dataset.day; const i=edCtx.sel.indexOf(d); edCtx.dirty=true;
-  if(i>=0) edCtx.sel.splice(i,1); else { if(edCtx.mx&&!edCtx.mx[d]) edCtx.mx[d]=new Set(edCtx.sel.length?[edCtx.ids[0]]:edCtx.ids); edCtx.sel.push(d); }
+  if(i>=0) edCtx.sel.splice(i,1);
+  else if(edCtx.multi){ if(edCtx.mx&&!edCtx.mx[d]) edCtx.mx[d]=new Set(edCtx.sel.length?[edCtx.ids[0]]:edCtx.ids); edCtx.sel.push(d); }
+  else { if(edCtx.months){ const cur=`${edCtx.y}|${edCtx.m}`, orig=`${edCtx.y0}|${edCtx.m0}`;
+      if(cur!==orig&&!edCtx.months[orig]) edCtx.months[orig]=grpState(edCtx.ids,edCtx.y0,edCtx.m0);
+      for(const key in edCtx.months) if(key!==cur&&(key===orig||edCtx.months[key].dirty)) edCtx.months[key]={sel:[],mx:{},dirty:true}; }
+    edCtx.sel=[d]; if(edCtx.mx) edCtx.mx={[d]:new Set(edCtx.ids)}; }
   drawCal(); e.stopPropagation(); } });
+ED.addEventListener('click',e=>{ const b=e.target.closest('[data-multi]'); if(b&&edCtx){ edCtx.multi=!edCtx.multi; drawCal(); e.stopPropagation(); } });
 /* ---------- time-range picker (start – end) ---------- */
 const tParse=s=>{const m=/^(\d{1,2}):(\d{2})$/.exec(s||'');return m?{h:+m[1],m:+m[2]}:null;};
 const tFmt=t=>t?`${pad(t.h)}:${pad(t.m)}`:'--:--';
@@ -744,14 +779,14 @@ function openGroupEditor(td){
   const cur=[...new Set(ids.map(id=>S.cells[ck(id,y,m)]).filter(Boolean))];
   const mx={}; ids.forEach(id=>parseCell(S.cells[ck(id,y,m)]).days.forEach(d=>{(mx[d]=mx[d]||new Set()).add(id);}));
   ED.innerHTML=`<div class="hd">${esc(itemName({id:ids[0]}))}${ids.length>1?` + ${ids.length-1}`:''}</div>
-   <div class="sb">${MON[m]} ${y} · запишется в Annex${ids.length>1?' для строк этого номера':''}. Проводили дважды — отметь оба дня</div>
+   <div class="sb">${MON[m]} ${y} · запишется в Annex${ids.length>1?' для строк этого номера':''}. Нажми другой день — дата заменится</div>
    <div id="cal"></div>
    <div class="row"><button class="btn small ok" data-ga="save">Сохранить</button><button class="btn small oo" data-ga="np">Not Possible${ids.length>1?"…":""}</button><button class="btn small oo" data-ga="na">N/A</button><button class="btn small" data-ga="clr">Очистить</button><button class="btn small ghost" data-ga="x">Закрыть</button></div>`;
   const rc=td.getBoundingClientRect(); ED.style.display='block';
   let left=rc.left+window.scrollX-110; left=Math.max(8,Math.min(left,window.scrollX+document.documentElement.clientWidth-285));
   ED.style.left=left+'px'; ED.style.top=(rc.top+window.scrollY+Math.min(rc.height,40)+6)+'px';
   edCtx.mx=mx; edCtx.sel=Object.keys(mx).map(Number).sort((a,b)=>a-b);
-  Object.assign(edCtx,{nav:true,y0:y,m0:m,months:{},dirty:false});
+  Object.assign(edCtx,{nav:true,y0:y,m0:m,months:{},dirty:false,multi:edCtx.sel.length>1,mp:false,py:y});
   edCtx.np=new Set(ids.filter(id=>/^Not Possible$/.test(S.cells[ck(id,y,m)]||''))); edCtx.showNP=ids.length>1&&edCtx.np.size>0; drawCal();
 }
 function applyGroupMonth(ids,y,m,sel,mx,np){
@@ -847,7 +882,7 @@ function generate(y,m){
 const ORD=Object.keys(ROW); const ordIn=i=>ORD.indexOf(i.id);
 const isTrg=i=>!i.rot&&ROW[i.id].sec.id==='TR'&&!/drill/i.test(label(ROW[i.id]));
 function itemName(i){
-  if(i.rot==='fire') return 'Fire drill';
+  if(i.rot==='fire') return `Fire drill (${fireLoc(i.id)})`;
   if(i.rot==='oil') return 'Oil spill / pollution response drill — '+strip(ROW[i.id].t).replace(/\s*(Note:|E\.g\.,).*$/,'').replace(/\s*\/\s*\//g,' /').replace(/\s*#$/,'');
   const r=ROW[i.id], a=label(r), b=strip(r.t).replace(/\s*[-–]\s*Refer\b.*$/,'');
   let n=(['AS','TR','EM'].includes(r.sec.id)&&b.length<a.length&&b.length>8?b:a).replace(/\s*#$/,'').replace(/[.,]$/,'');
@@ -915,13 +950,13 @@ function fitOne(sh){
   for(let k=0;k<12;k++){ sh.style.setProperty('--fit',f); if(sh.scrollHeight<=ph||f<=0.62) break; f=Math.round((f-0.02)*100)/100; }
   [sh.style.width,sh.style.padding]=keep; }
 window.addEventListener('beforeprint',fitSheet);
-const curYm=()=>{ const el=document.getElementById('planMonth'); if(!/^\d{4}-\d{2}$/.test(el.value)) el.value=nextYm(); return el.value; };
+const curYm=()=>{ const el=document.getElementById('planMonth'); if(!/^\d{4}-\d{2}$/.test(el.value)) el.value=thisYm(); return el.value; };
 document.getElementById('planOut').addEventListener('change',e=>{ const t=e.target; if(!t.classList.contains('tm')) return;
   const [y,m]=curYm().split('-').map(Number); const v=t.value.trim();
   t.dataset.ids.split(',').forEach(id=>{ const k=`${id}|${y}|${m-1}`; if(v) S.times[k]=v; else delete S.times[k]; });
   save(); toast(v?'Время сохранено':'Время удалено'); });
 document.getElementById('planOut').addEventListener('keydown',e=>{ if(e.target.classList.contains('tm')&&e.key==='Enter') e.target.blur(); });
-function doGenerate(ym){ document.getElementById('planMonth').value=ym; show('plan'); }
+function doGenerate(ym){ document.getElementById('planMonth').value=ym; keepYm(ym); show('plan'); }
 /* ---------- Word export: a real .docx (Office Open XML), built in the browser, no internet needed ---------- */
 function occ(ids,y,m){ // all dates (and their times) entered for these lines in month m (0-based)
   const ds=[...new Set(ids.flatMap(id=>parseCell(S.cells[ck(id,y,m)]).days))].sort((a,b)=>a-b), first=ds.length?ds[0]:0;
@@ -1040,7 +1075,10 @@ function show(v){ curView=v; document.querySelectorAll('.tab').forEach(b=>b.clas
   try{sessionStorage.setItem('dpView',v);}catch(e){} }
 function rerender(){ fillYears(); show(curView); updGen(); document.getElementById('tbVessel').textContent=S.settings.vessel||'Vessel —'; }
 function nextYm(){ const t=today(); const d=new Date(t.getFullYear(),t.getMonth()+1,1); return `${d.getFullYear()}-${pad(d.getMonth()+1)}`; }
-function updGen(){ const [y,m]=nextYm().split('-').map(Number); document.getElementById('genBtn').textContent=`⚙ Generate · ${MON[m-1]} ${y}`; }
+function thisYm(){ const t=today(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}`; }
+/* the month chosen in «Список на месяц» is remembered while the app is open (tab switches, reload); a fresh start opens the current month */
+function keepYm(v){ try{ sessionStorage.setItem('dpMonth',v); }catch(e){} }
+function updGen(){ const [y,m]=thisYm().split('-').map(Number); document.getElementById('genBtn').textContent=`⚙ Generate · ${MON[m-1]} ${y}`; }
 function fillYears(){ const ys=new Set([today().getFullYear(),today().getFullYear()+1,+S.settings.year]);
   Object.keys(S.cells).forEach(k=>ys.add(+k.split('|')[1]));
   document.querySelectorAll('.yearSel').forEach(sel=>{ sel.innerHTML=[...ys].sort().map(y=>`<option ${y===viewYear?'selected':''}>${y}</option>`).join(''); });
@@ -1048,10 +1086,10 @@ function fillYears(){ const ys=new Set([today().getFullYear(),today().getFullYea
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.v));
 document.querySelectorAll('.yearSel').forEach(s=>s.onchange=()=>{viewYear=+s.value; rerender();});
 document.querySelectorAll('.dueTog').forEach(c=>c.onchange=()=>{S.settings.showDue=c.checked; save(); rerender();});
-document.getElementById('genBtn').onclick=()=>doGenerate(nextYm());
+document.getElementById('genBtn').onclick=()=>doGenerate(thisYm());
 document.getElementById('planPrint').onclick=()=>window.print();
 document.getElementById('planWord').onclick=downloadWord;
-document.getElementById('planMonth').onchange=renderPlan;
+document.getElementById('planMonth').onchange=e=>{ if(/^\d{4}-\d{2}$/.test(e.target.value)) keepYm(e.target.value); renderPlan(); };
 document.getElementById('printBtn').onclick=()=>{ closeEditor(); window.print(); };
 document.getElementById('expBtn').onclick=()=>{
   const blob=new Blob([JSON.stringify({...S,exported:new Date().toISOString()},null,1)],{type:'application/json'});
@@ -1074,7 +1112,7 @@ let tt; function toast(m){ const t=document.getElementById('toast'); t.textConte
 load();
 viewYear=today().getFullYear();
 if(loadWarn) setTimeout(()=>toast(loadWarn),300);
-document.getElementById('planMonth').value=nextYm();
+{ let pm=''; try{ pm=sessionStorage.getItem('dpMonth')||''; }catch(e){} document.getElementById('planMonth').value=/^\d{4}-\d{2}$/.test(pm)?pm:thisYm(); }
 let v0='a1'; try{v0=sessionStorage.getItem('dpView')||'a1';}catch(e){}
 rerender(); show(v0);
 </script>
